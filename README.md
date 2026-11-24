@@ -288,6 +288,10 @@ Clemens, debugging options and the lessons learned along the way.
 - No serial ports, printer, AppleTalk or MIDI; one 3.5" and one 5.25" drive
   (no second ones); no nibble (`.nib`) images; `.woz` read-only.
 
+## Roadmap
+
+See [TODO.md](TODO.md) for proposed work and how to verify it.
+
 ## Credits
 
 - [Clemens](https://github.com/samkusin/clemens_iigs) by Samir Sinha (MIT):
