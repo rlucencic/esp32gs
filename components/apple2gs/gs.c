@@ -85,11 +85,17 @@ static struct {
     uint32_t head, tail;
 } s_input;
 
+/* The text to type: gs_type() adds at in, the emulation types from out
+ * (counts that run on); key: the key typed now (-1: none), down or (key
+ * -1) up for phase more frames
+ */
+#define TYPE_MAX    1024        /* power of two */
 static struct {
-    char text[1024];
-    int pos, len, phase, key;
+    char text[TYPE_MAX];
+    uint32_t in, out;
+    int phase, key;
     bool shift;
-} s_type;
+} s_type = { .key = -1 };
 
 static struct {
     bool enabled;
@@ -583,11 +589,17 @@ int gs_ascii_key(char c, bool *shift)
 
 void gs_type(const char *text)
 {
-    snprintf(s_type.text, sizeof(s_type.text), "%s", text);
-    s_type.len = strlen(s_type.text);
-    s_type.pos = 0;
-    s_type.phase = 0;
-    s_type.key = -1;
+    uint32_t in = s_type.in;
+    for (; *text && in - __atomic_load_n(&s_type.out, __ATOMIC_ACQUIRE) < TYPE_MAX; text++) {
+        s_type.text[in++ % TYPE_MAX] = *text;
+    }
+    __atomic_store_n(&s_type.in, in, __ATOMIC_RELEASE);
+}
+
+bool gs_typing(void)
+{
+    return __atomic_load_n(&s_type.in, __ATOMIC_ACQUIRE) != __atomic_load_n(&s_type.out, __ATOMIC_ACQUIRE)
+        || s_type.key >= 0;
 }
 
 /* A key down for 3 frames, up for 3 */
@@ -605,9 +617,10 @@ static void type_frame(void)
         s_type.phase = 3;
         return;
     }
-    while (s_type.pos < s_type.len) {
+    while (s_type.out != __atomic_load_n(&s_type.in, __ATOMIC_ACQUIRE)) {
         bool shift;
-        int k = gs_ascii_key(s_type.text[s_type.pos++], &shift);
+        int k = gs_ascii_key(s_type.text[s_type.out % TYPE_MAX], &shift);
+        __atomic_store_n(&s_type.out, s_type.out + 1, __ATOMIC_RELEASE);
         if (k < 0) {
             continue;
         }
@@ -1191,8 +1204,9 @@ bool gs_init(const gs_config_t *cfg)
 
     input_reset();
     s_audio.head = s_audio.tail = 0;
-    s_type.len = s_type.pos = 0;
+    s_type.out = __atomic_load_n(&s_type.in, __ATOMIC_ACQUIRE);
     s_type.key = -1;
+    s_type.phase = 0;
     gs.frames = 0;
     video_init();
     cpu_reset();

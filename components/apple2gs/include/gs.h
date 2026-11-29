@@ -62,7 +62,12 @@ void gs_mouse(int dx, int dy, bool button);
 void gs_touchpad(int dx, int dy, bool button);
 /* The ADB code for an ASCII character and whether it needs Shift; -1 if none */
 int gs_ascii_key(char c, bool *shift);
+/* Type text: a key every few frames, after what's still being typed (1024
+ * characters waiting at most: the rest left out); '\n' is Return
+ */
 void gs_type(const char *text);
+/* Whether a key of typed text is still to come or still down */
+bool gs_typing(void);
 
 bool gs_disk_insert(int drive, const char *path);
 void gs_disk_eject(int drive);

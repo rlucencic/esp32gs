@@ -59,7 +59,8 @@ Console commands: the shared ones (`s` `L` `r` `F` `t` `i` `p`) and the
 IIGS's (`main/main.c`): `k <hex>` tap an ADB key (24 Return, 31 space, 35
 Esc), `K <hex> 0|1` (36 Control, 37 Command, 38 Shift, 3A Option, 7F Reset:
 Control-Reset is `K 36 1`, `K 7F 1`, `K 7F 0`, `K 36 0`), `T <text>` type
-(`\n` Return; 3 frames down, 3 up a key), `m dx dy btn` mouse (1 count =
+(`\n` Return; 3 frames down, 3 up a key; after what's still being typed),
+`m dx dy btn` mouse (1 count =
 1 Super Hi-Res pixel), `g [hex n]` registers, IRQ lines, the last 32 bus
 callbacks and n bytes at an address, `R <MB>` restart with that RAM (Tab5).
 `i` also prints the frame profile (see Performance) and, with the speaker
