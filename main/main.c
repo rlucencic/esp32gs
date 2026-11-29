@@ -821,6 +821,7 @@ static const emu_machine_t machine = {
     .status = status,
     .console_info = console_info,
     .console_command = console_command,
+    .typing = gs_typing,
     .every_second = every_second,
 };
 
