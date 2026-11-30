@@ -247,6 +247,14 @@ stepping on a data register read). The MaTouch's budget is 4,000 a frame.
   that. The fix is the one grid above.
 - **Clemens's line is 65 Mega II cycles**, not 64 + the stretch: frames were
   1.3% short of the VGC's.
+- **Lines end on the grid** (2026-11-30, found by sdlgs): `gs_run_frame()`
+  ended each line at the run's start + `GS_LINE_CLOCKS`, so at 2.8 MHz the
+  last instruction's overrun carried into every next line: frames 1.2%
+  long (48.3-48.4 M clocks, not 262 x 182,400), the machine 1.2% fast, 541
+  samples a frame where 533.88 are due (sdlgs's sound queue grew 3 ms a
+  second, its correction pinned at +1%). Now each line ends at the grid's
+  next multiple of `GS_LINE_CLOCKS`: the host build's 600 frames give 533.88
+  a frame; System 6.0.1 boots from 3.5" and the hard disk as before.
 - **The DOC costs a lot in silence**: 32 oscillators visited 895,000 times a
   second, 22% of a core; now skipped while all are halted.
 - **Video keys**: hashing every line every frame (FNV, a multiply per byte)

@@ -757,7 +757,13 @@ void gs_run_frame(void)
     uint32_t frame_t0 = PROF_NOW();
     input_apply();
     for (int line = 0; line < GS_LINES; line++) {
-        clem_clocks_time_t end = clem->tspec.clocks_spent + GS_LINE_CLOCKS;
+        /* To the grid's next line (from time 0, as the 1 MHz cycles' grid):
+         * a run ends past the line by the last instruction's cycles, and
+         * the next line from there carried that on (at 2.8 MHz frames were
+         * 1.2% long: the machine 1.2% fast, its sound gaining on the
+         * player); now the next line is that much shorter
+         */
+        clem_clocks_time_t end = (clem->tspec.clocks_spent / GS_LINE_CLOCKS + 1) * GS_LINE_CLOCKS;
         while (clem->tspec.clocks_spent < end) {
             s_step = clem->tspec.clocks_step;
             int budget;
