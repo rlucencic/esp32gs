@@ -56,6 +56,12 @@ const uint16_t *gs_line(int y);
 /* Keys as ADB key codes (Clemens's CLEM_ADB_KEY_*: Control $36, the arrows $3B-$3E, Reset $7F), from any task */
 void gs_key(uint8_t adb_code, bool down);
 void gs_mouse(int dx, int dy, bool button);
+/* The joystick on the game port: x and y 0-1023 (Clemens's paddle values:
+ * the timer's charge time, 3.3 ms at 1023), buttons bit 0 the first, bit 1
+ * the second (as Open Apple and Option are); not connected: the paddles
+ * read as none there. From any task
+ */
+void gs_joystick(bool connected, int x, int y, uint8_t buttons);
 /* Touch as a touchpad: a move in the picture's pixels (half as many counts
  * across in 320 mode)
  */

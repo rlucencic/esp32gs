@@ -475,7 +475,7 @@ static void devices_sync(void)
 
 /* ---- Input ---- */
 
-static void input_push(enum ClemensInputType type, int16_t a, int16_t b)
+static void input_push(enum ClemensInputType type, int16_t a, int16_t b, unsigned mask)
 {
     uint32_t pos = __atomic_load_n(&s_input.head, __ATOMIC_RELAXED);
     for (;;) {
@@ -497,12 +497,13 @@ static void input_push(enum ClemensInputType type, int16_t a, int16_t b)
     e->type = type;
     e->value_a = a;
     e->value_b = b;
+    e->gameport_button_mask = mask;
     __atomic_store_n(&s_input.slot[pos % INPUT_QUEUE].seq, pos + 1, __ATOMIC_RELEASE);
 }
 
 void gs_key(uint8_t adb_code, bool down)
 {
-    input_push(down ? kClemensInputType_KeyDown : kClemensInputType_KeyUp, adb_code, 0);
+    input_push(down ? kClemensInputType_KeyDown : kClemensInputType_KeyUp, adb_code, 0, 0);
 }
 
 static bool s_button_held;
@@ -512,14 +513,22 @@ void gs_mouse(int dx, int dy, bool button)
     while (dx || dy) {
         int sx = dx > 63 ? 63 : dx < -63 ? -63 : dx;
         int sy = dy > 63 ? 63 : dy < -63 ? -63 : dy;
-        input_push(kClemensInputType_MouseMove, sx, sy);
+        input_push(kClemensInputType_MouseMove, sx, sy, 0);
         dx -= sx;
         dy -= sy;
     }
     if (button != s_button_held) {
         s_button_held = button;
-        input_push(button ? kClemensInputType_MouseButtonDown : kClemensInputType_MouseButtonUp, 0, 0);
+        input_push(button ? kClemensInputType_MouseButtonDown : kClemensInputType_MouseButtonUp, 0, 0, 0);
     }
+}
+
+void gs_joystick(bool connected, int x, int y, uint8_t buttons)
+{
+    x = x < 0 ? 0 : x > CLEM_GAMEPORT_PADDLE_AXIS_VALUE_MAX ? CLEM_GAMEPORT_PADDLE_AXIS_VALUE_MAX : x;
+    y = y < 0 ? 0 : y > CLEM_GAMEPORT_PADDLE_AXIS_VALUE_MAX ? CLEM_GAMEPORT_PADDLE_AXIS_VALUE_MAX : y;
+    input_push(connected ? kClemensInputType_Paddle : kClemensInputType_PaddleDisconnected, (int16_t)x,
+               (int16_t)y, CLEM_GAMEPORT_BUTTON_MASK_JOYSTICK_0 | (connected ? buttons & 3 : 0));
 }
 
 static void input_apply(void)

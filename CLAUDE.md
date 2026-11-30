@@ -138,7 +138,10 @@ write to the port directly).
   its key-to-ASCII table agrees), through a multi-producer queue (BLE task,
   console, the typing on the emulation task). The mouse is relative, and so is
   the touchpad (`gs_touchpad()`: a count a picture pixel, two across in
-  320 mode, by the toolbox's clamp box).
+  320 mode, by the toolbox's clamp box). The game port's joystick
+  (`gs_joystick()`: Clemens's paddle events, 0-1023 an axis, a charge time
+  of 3.3 ms at 1023, where PDL() reaches 255 near 852) is sdlgs's
+  gamepads; the boards have none yet.
 - **Battery RAM** (the control panel's settings) in NVS `gs`/`bram`, saved
   when the IIGS changes it.
 - **Free RAM** (web page): the Memory Manager's handle records, 20 bytes each
