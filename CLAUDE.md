@@ -213,7 +213,17 @@ stepping on a data register read). The MaTouch's budget is 4,000 a frame.
   (6.0.1) or ~45 s (6.0.4's Live.Install image). From the 3.5" floppy:
   77-97% of real time while the disk turns, `_clem_iwm_step` ~31% of core 1
   (45-60% with the full bit cells: ~1,900 plus the CPU's polling). The Tour
-  of the Apple IIGS loads in ~5 1/2 minutes.
+  of the Apple IIGS loads in ~5 1/2 minutes. Flash and PSRAM at 120 MHz
+  (esp32emu's `boards/matouch_120mhz`, 2026-12-02; autostart copies at 80
+  and 120 MHz, 4 minutes from Start with the card's drives as they were):
+  the boot's slowest 5 s 90% against 73%, then 100% with core 1 66%
+  against 72%. Internal RAM 36.5 KB free against 39.2 (25.5 KB the least
+  during an 8 MB upload, which came back identical). Again with the speaker
+  on (the same day, Start tapped through the UART console): the boot's
+  slowest 90% against 75%, then core 1 69% against 75%; the console's
+  "speaker missed" count at the boot's end 53537 against 76321 (it stops
+  growing once the boot is done); internal RAM 29.1 KB free at 120 MHz,
+  20.1 KB the least during an 8 MB upload (identical back).
 - Tab5, GS/OS desktop with 8 MB: 100%, core 1 ~40%; a floppy mounted while
   running at 100%. The Tour's 4 1/2 minute load from the 3.5" drive: 100%,
   core 1 ~60%, no sample missed but ~0.02 s during the boot's silence (with
