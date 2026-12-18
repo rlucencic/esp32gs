@@ -4,7 +4,7 @@
 Emits complete, symbol-prefixed audio modules for native and IDF tests. Production
 source (current or committed) supplies the reference and is never modified.
 --production-unit compares the complete current production module to it. Tables use exact
-binary32 hex literals, generated with explicit rounding at each reference step.
+binary32 values as 9-digit decimal literals, generated with explicit rounding at each reference step.
 """
 import argparse
 from pathlib import Path
@@ -17,8 +17,18 @@ def f32(value):
     return struct.unpack('<f', struct.pack('<f', value))[0]
 
 
+def literal(value):
+    # 9 significant digits give a binary32 back exactly (decimal: MSVC's C
+    # compiler, sdlgs on Windows, may not take hex floats)
+    text = '%.9g' % value
+    if '.' not in text and 'e' not in text:
+        text += '.0'
+    assert struct.pack('<f', float(text)) == struct.pack('<f', value)
+    return text+'f'
+
+
 def table(name, values):
-    rows = [', '.join(value.hex()+'f' for value in values[i:i+4]) for i in range(0,256,4)]
+    rows = [', '.join(literal(value) for value in values[i:i+4]) for i in range(0,256,4)]
     return 'static const float '+name+'[256] = {\n    '+',\n    '.join(rows)+'\n};\n'
 
 
