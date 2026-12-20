@@ -696,6 +696,9 @@ int gs_audio_pending(void)
 
 /* ---- The clock and battery RAM ---- */
 
+static uint32_t s_rtc_last_set;
+static bool s_rtc_guest_set;
+
 static uint32_t seconds_since_1904(void)
 {
 #ifndef ESP_PLATFORM
@@ -817,7 +820,16 @@ void gs_run_frame(void)
     }
     s_reset_held = reset;
     if (gs.frames % 60 == 0) {
-        clem_rtc_set_clock_time(&gs.mmio->dev_rtc, seconds_since_1904());
+        uint32_t cur = gs.mmio->dev_rtc.seconds_since_1904;
+        if (cur != s_rtc_last_set) {
+            s_rtc_guest_set = true;
+        }
+        if (s_rtc_guest_set) {
+            s_rtc_last_set = cur + 1;
+        } else {
+            s_rtc_last_set = seconds_since_1904();
+        }
+        clem_rtc_set_clock_time(&gs.mmio->dev_rtc, s_rtc_last_set);
     }
     PROF(P_AUDIO, audio_frame());
     PROF(P_VIDEO, video_frame());
@@ -1204,7 +1216,9 @@ bool gs_init(const gs_config_t *cfg)
     if (cfg->bram) {
         memcpy(mmio->dev_rtc.bram, cfg->bram, GS_BRAM_SIZE);
     }
-    clem_rtc_set_clock_time(&mmio->dev_rtc, seconds_since_1904());
+    s_rtc_guest_set = false;
+    s_rtc_last_set = seconds_since_1904();
+    clem_rtc_set_clock_time(&mmio->dev_rtc, s_rtc_last_set);
 
     /* The CPU's tables: every bank once, then 00/01/E0/E1 as they change */
     memset(&gs.cpu, 0, sizeof(gs.cpu));

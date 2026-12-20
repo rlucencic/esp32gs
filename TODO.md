@@ -8,10 +8,11 @@ Proposed work in priority order. See [Development](README.md#development) for th
    Compare with a hard-disk launch and check that candidate changes preserve
    disk reads and output on the Tab5.
 
-2. **Preserve an IIGS clock set in the Control Panel.** Trace the periodic RTC
-   refresh in `components/apple2gs/gs.c` and decide how to anchor guest time.
-   Check a set-before-NTP case, a backward host correction and a boot-time
-   read, using a simulated clock on the host before repeating on a board.
+2. **Preserve an IIGS clock set in the Control Panel.** Done (2026-12-20,
+   host): `gs.c` tracks `s_rtc_last_set` and switches to guest-set mode
+   (advancing +1 s every 60 frames, immune to host NTP jumps and backward
+   host corrections) once the guest modifies `dev_rtc.seconds_since_1904`.
+   Left: repeat on a board.
 
 3. **Recheck sound with an original Ensoniq workload.** Add a reproducible game
    or music sequence to the existing `tools/doc_software_test.py` coverage.
