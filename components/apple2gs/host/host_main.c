@@ -471,7 +471,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "gs_init failed\n");
         return 1;
     }
-    static const char *drive_env[GS_DRIVES] = { "GS_35", "GS_525", "GS_HD1", "GS_HD2" };
+    static const char *drive_env[GS_DRIVES] = { "GS_35", "GS_525", "GS_HD1", "GS_HD2", "GS_35_2", "GS_525_2" };
     for (int d = 0; d < GS_DRIVES; d++) {
         if (getenv(drive_env[d]) && !gs_disk_insert(d, getenv(drive_env[d]))) {
             fprintf(stderr, "can't load %s\n", getenv(drive_env[d]));

@@ -14,6 +14,8 @@
  *   GS_DRIVE_525    slot 6 drive 1: 140 KB disks (.dsk .do .po .nib .woz)
  *   GS_DRIVE_HD1/2  slot 7: ProDOS block images (.po .hdv .2mg), any
  *                   size up to 32 MB, read and written in place
+ *   GS_DRIVE_35_2   slot 5 drive 2: 800 KB disks
+ *   GS_DRIVE_525_2  slot 6 drive 2: 140 KB disks
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -29,7 +31,7 @@
 #define GS_AUDIO_HZ         32000
 #define GS_BRAM_SIZE        256
 
-enum { GS_DRIVE_35, GS_DRIVE_525, GS_DRIVE_HD1, GS_DRIVE_HD2, GS_DRIVES };
+enum { GS_DRIVE_35, GS_DRIVE_525, GS_DRIVE_HD1, GS_DRIVE_HD2, GS_DRIVE_35_2, GS_DRIVE_525_2, GS_DRIVES };
 
 typedef struct {
     uint32_t ram_kb;            /* fast RAM: 1024 ... 8192 (banks $00 up) */

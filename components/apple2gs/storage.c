@@ -48,6 +48,7 @@ typedef struct {
     uint32_t reads, writes;
     uint32_t sectors;               /* read by the computer (storage_data_read()) */
     int busy;
+    int drive_id;                   /* GS_DRIVE_35, _525, _35_2, _525_2 */
     enum ClemensDriveType type;
 } floppy_t;
 
@@ -63,7 +64,24 @@ typedef struct {
     ClemensProdosHDD32 hdd;
 } hd_t;
 
-static floppy_t s_fd[2];            /* GS_DRIVE_35, GS_DRIVE_525 */
+#define FLOPPY_COUNT    4
+static floppy_t s_fd[FLOPPY_COUNT]; /* GS_DRIVE_35, GS_DRIVE_525, GS_DRIVE_35_2, GS_DRIVE_525_2 */
+
+static floppy_t *floppy_for(int drive)
+{
+    switch (drive) {
+    case GS_DRIVE_35:    return &s_fd[0];
+    case GS_DRIVE_525:   return &s_fd[1];
+    case GS_DRIVE_35_2:  return &s_fd[2];
+    case GS_DRIVE_525_2: return &s_fd[3];
+    default:             return NULL;
+    }
+}
+
+static bool is_35_type(enum ClemensDriveType t)
+{
+    return t == kClemensDrive_3_5_D1 || t == kClemensDrive_3_5_D2;
+}
 static volatile uint32_t s_ejected; /* drives the computer ejected itself */
 static hd_t s_hd[2];
 static ClemensCard s_card;
@@ -188,7 +206,7 @@ static void space_update(int drive, FILE *f, uint32_t offset, uint32_t bytes, un
     diskspace_disk_t disk = { space_read, &sf, bytes };
     diskspace_t s = { 0, 0 };
     bool known;
-    if (drive == GS_DRIVE_525) {
+    if (drive == GS_DRIVE_525 || drive == GS_DRIVE_525_2) {
         unsigned map[16];
         sf.sector = sector_map(map, CLEM_DISK_FORMAT_DOS, format);
         known = diskspace_dos33(&disk, &s);
@@ -349,7 +367,7 @@ static bool floppy_flush(floppy_t *fd)
     }
     fflush(f);
     fsync(fileno(f));
-    space_update(fd - s_fd, f, fd->offset, fd->bytes, fd->format);
+    space_update(fd->drive_id, f, fd->offset, fd->bytes, fd->format);
     fclose(f);
     drive->disk.is_dirty = false;
     return true;
@@ -385,7 +403,15 @@ static bool load_woz(floppy_t *fd, struct ClemensNibbleDisk *nib, FILE *f, unsig
 static bool floppy_insert(floppy_t *fd, const char *path)
 {
     struct ClemensDrive *drive = drive_of(fd);
-    unsigned disk_type = fd->type == kClemensDrive_3_5_D1 ? CLEM_DISK_TYPE_3_5 : CLEM_DISK_TYPE_5_25;
+    unsigned disk_type = is_35_type(fd->type) ? CLEM_DISK_TYPE_3_5 : CLEM_DISK_TYPE_5_25;
+    if (!fd->bits) {
+        fd->bits = gs_alloc(fd->bits_size);
+        if (!fd->bits) {
+            gs_log_f("disk: no memory for %s (%u bytes)", path, fd->bits_size);
+            return false;
+        }
+        clemens_assign_disk_buffer(gs.mmio, fd->type, fd->bits, fd->bits + fd->bits_size);
+    }
     FILE *f = fopen(path, "r+b");
     bool wp = false;
     if (!f) {
@@ -395,7 +421,7 @@ static bool floppy_insert(floppy_t *fd, const char *path)
     if (!f) {
         return false;
     }
-    s_space[fd - s_fd].known = false;
+    s_space[fd->drive_id].known = false;
     strlcpy(fd->path, path, sizeof(fd->path));
     fd->wp = wp;
     fd->woz = false;
@@ -451,7 +477,7 @@ static bool floppy_insert(floppy_t *fd, const char *path)
         }
     }
     if (ok && !fd->woz) {
-        space_update(fd - s_fd, f, fd->offset, fd->bytes, fd->format);
+        space_update(fd->drive_id, f, fd->offset, fd->bytes, fd->format);
     }
     fclose(f);
     if (!ok) {
@@ -477,7 +503,7 @@ static void floppy_eject(floppy_t *fd)
     clemens_eject_disk(gs.mmio, fd->type);
     fd->loaded = false;
     fd->path[0] = 0;
-    s_space[fd - s_fd].known = false;
+    s_space[fd->drive_id].known = false;
 }
 
 /* Once a frame: write back after the motor stopped; the computer's own eject */
@@ -501,7 +527,7 @@ static void floppy_frame(floppy_t *fd)
     bool ejecting = clemens_eject_disk_in_progress(gs.mmio, fd->type) == CLEM_EJECT_DISK_STATUS_IN_PROGRESS;
     if (fd->ejecting && !ejecting && (drive->status_mask_35 & CLEM_IWM_DISK35_STATUS_EJECTED)) {
         floppy_eject(fd);
-        __atomic_or_fetch(&s_ejected, 1u << (fd - s_fd), __ATOMIC_RELAXED);
+        __atomic_or_fetch(&s_ejected, 1u << fd->drive_id, __ATOMIC_RELAXED);
     }
     fd->ejecting = ejecting;
 }
@@ -621,7 +647,11 @@ void storage_data_read(uint8_t v)
     if (valid && !was_valid) {
         last = (last << 8 | v) & 0xFFFFFF;
         if (last == 0xD5AAAD) {
-            floppy_t *fd = &s_fd[(gs.mmio->dev_iwm.io_flags & CLEM_IWM_FLAG_DRIVE_35) ? 0 : 1];
+            unsigned flags = gs.mmio->dev_iwm.io_flags;
+            int idx = (flags & CLEM_IWM_FLAG_DRIVE_35)
+                          ? ((flags & CLEM_IWM_FLAG_DRIVE_2) ? 2 : 0)
+                          : ((flags & CLEM_IWM_FLAG_DRIVE_2) ? 3 : 1);
+            floppy_t *fd = &s_fd[idx];
             if (fd->loaded) {
                 fd->sectors++;
             }
@@ -635,12 +665,23 @@ void storage_data_read(uint8_t v)
 bool storage_prepare(void)
 {
     s_track = gs_alloc(TRACK_BYTES);
+    s_fd[0].drive_id = GS_DRIVE_35;
     s_fd[0].type = kClemensDrive_3_5_D1;
     s_fd[0].bits_size = clem_disk_calculate_nib_storage_size(CLEM_DISK_TYPE_3_5);
     s_fd[0].bits = gs_alloc(s_fd[0].bits_size);
+    s_fd[1].drive_id = GS_DRIVE_525;
     s_fd[1].type = kClemensDrive_5_25_D1;
     s_fd[1].bits_size = clem_disk_calculate_nib_storage_size(CLEM_DISK_TYPE_5_25);
     s_fd[1].bits = gs_alloc(s_fd[1].bits_size);
+    /* Second drives allocate their nibble buffers lazily on first insert so
+     * memory-constrained ESP32 boards pay nothing when they aren't used.
+     */
+    s_fd[2].drive_id = GS_DRIVE_35_2;
+    s_fd[2].type = kClemensDrive_3_5_D2;
+    s_fd[2].bits_size = s_fd[0].bits_size;
+    s_fd[3].drive_id = GS_DRIVE_525_2;
+    s_fd[3].type = kClemensDrive_5_25_D2;
+    s_fd[3].bits_size = s_fd[1].bits_size;
     clem_card_hdd_initialize(&s_card);
     return s_track && s_fd[0].bits && s_fd[1].bits && s_card.context;
 }
@@ -648,15 +689,19 @@ bool storage_prepare(void)
 void storage_init(void)
 {
     /* Clemens's state was cleared: the disks go back in */
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < FLOPPY_COUNT; i++) {
         floppy_t *fd = &s_fd[i];
-        clemens_assign_disk_buffer(gs.mmio, fd->type, fd->bits, fd->bits + fd->bits_size);
+        if (fd->bits) {
+            clemens_assign_disk_buffer(gs.mmio, fd->type, fd->bits, fd->bits + fd->bits_size);
+        }
         if (fd->loaded) {
             char path[PATH_MAX_LEN];
             strlcpy(path, fd->path, sizeof(path));
             fd->loaded = false;
             floppy_insert(fd, path);
         }
+    }
+    for (int i = 0; i < 2; i++) {
         if (s_hd[i].f) {
             clem_card_hdd_mount(&s_card, &s_hd[i].hdd, i + 1);
             clem_card_hdd_lock(&s_card, s_hd[i].wp, i + 1);
@@ -666,8 +711,10 @@ void storage_init(void)
 
 void storage_reset(void)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < FLOPPY_COUNT; i++) {
         floppy_flush(&s_fd[i]);
+    }
+    for (int i = 0; i < 2; i++) {
         hd_flush(&s_hd[i]);
     }
 }
@@ -679,8 +726,10 @@ ClemensCard *storage_hdd_card(void)
 
 void storage_frame(void)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < FLOPPY_COUNT; i++) {
         floppy_frame(&s_fd[i]);
+    }
+    for (int i = 0; i < 2; i++) {
         if (s_hd[i].busy > 0) {
             s_hd[i].busy--;
         }
@@ -689,13 +738,17 @@ void storage_frame(void)
 
 void storage_status(gs_status_t *s)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < FLOPPY_COUNT; i++) {
         floppy_t *fd = &s_fd[i];
         struct ClemensDrive *drive = drive_of(fd);
-        s->busy[i] = fd->loaded && fd->busy > 0;
-        s->track[i] = fd->loaded ? drive->qtr_track_index / (i == 0 ? 2 : 4) : -1;
-        s->reads[i] = i == 0 ? fd->sectors : fd->sectors / 2;     /* 512-byte blocks */
-        s->writes[i] = fd->writes;
+        int id = fd->drive_id;
+        bool is35 = is_35_type(fd->type);
+        s->busy[id] = fd->loaded && fd->busy > 0;
+        s->track[id] = fd->loaded ? drive->qtr_track_index / (is35 ? 2 : 4) : -1;
+        s->reads[id] = is35 ? fd->sectors : fd->sectors / 2;     /* 512-byte blocks */
+        s->writes[id] = fd->writes;
+    }
+    for (int i = 0; i < 2; i++) {
         s->busy[GS_DRIVE_HD1 + i] = s_hd[i].busy > 0;
         s->track[GS_DRIVE_HD1 + i] = -1;
         s->reads[GS_DRIVE_HD1 + i] = s_hd[i].reads;
@@ -706,8 +759,9 @@ void storage_status(gs_status_t *s)
 bool gs_disk_insert(int drive, const char *path)
 {
     gs_disk_eject(drive);
-    if (drive == GS_DRIVE_35 || drive == GS_DRIVE_525) {
-        return floppy_insert(&s_fd[drive], path);
+    floppy_t *fd = floppy_for(drive);
+    if (fd) {
+        return floppy_insert(fd, path);
     }
     if (drive == GS_DRIVE_HD1 || drive == GS_DRIVE_HD2) {
         return hd_insert(drive - GS_DRIVE_HD1, path);
@@ -717,8 +771,9 @@ bool gs_disk_insert(int drive, const char *path)
 
 void gs_disk_eject(int drive)
 {
-    if (drive == GS_DRIVE_35 || drive == GS_DRIVE_525) {
-        floppy_eject(&s_fd[drive]);
+    floppy_t *fd = floppy_for(drive);
+    if (fd) {
+        floppy_eject(fd);
     } else if (drive == GS_DRIVE_HD1 || drive == GS_DRIVE_HD2) {
         hd_eject(drive - GS_DRIVE_HD1);
     }
@@ -726,8 +781,9 @@ void gs_disk_eject(int drive)
 
 const char *gs_disk_path(int drive)
 {
-    if (drive == GS_DRIVE_35 || drive == GS_DRIVE_525) {
-        return s_fd[drive].loaded ? s_fd[drive].path : NULL;
+    floppy_t *fd = floppy_for(drive);
+    if (fd) {
+        return fd->loaded ? fd->path : NULL;
     }
     if (drive == GS_DRIVE_HD1 || drive == GS_DRIVE_HD2) {
         return s_hd[drive - GS_DRIVE_HD1].f ? s_hd[drive - GS_DRIVE_HD1].path : NULL;
@@ -737,8 +793,9 @@ const char *gs_disk_path(int drive)
 
 bool gs_disk_write_protected(int drive)
 {
-    if (drive == GS_DRIVE_35 || drive == GS_DRIVE_525) {
-        return s_fd[drive].wp;
+    floppy_t *fd = floppy_for(drive);
+    if (fd) {
+        return fd->wp;
     }
     if (drive == GS_DRIVE_HD1 || drive == GS_DRIVE_HD2) {
         return s_hd[drive - GS_DRIVE_HD1].wp;
@@ -753,10 +810,12 @@ uint32_t gs_disk_ejected(void)
 
 bool gs_disk_dirty(void)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < FLOPPY_COUNT; i++) {
         if (s_fd[i].loaded && !s_fd[i].wp && drive_of(&s_fd[i])->disk.is_dirty) {
             return true;
         }
+    }
+    for (int i = 0; i < 2; i++) {
         if (s_hd[i].dirty) {
             return true;
         }
@@ -767,8 +826,10 @@ bool gs_disk_dirty(void)
 bool gs_disk_flush(void)
 {
     bool ok = true;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < FLOPPY_COUNT; i++) {
         ok &= floppy_flush(&s_fd[i]);
+    }
+    for (int i = 0; i < 2; i++) {
         ok &= hd_flush(&s_hd[i]);
     }
     return ok;
