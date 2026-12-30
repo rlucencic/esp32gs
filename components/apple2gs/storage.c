@@ -36,13 +36,14 @@
 
 typedef struct {
     char path[PATH_MAX_LEN];
-    bool loaded, wp, woz;
+    bool loaded, wp, woz, nib_img;
     unsigned format;                /* CLEM_DISK_FORMAT_DOS or _PRODOS */
     uint32_t offset;                /* the data's start in the file */
     uint32_t bytes;                 /* 140 KB, 800 KB or 1600 KB */
     uint8_t *bits;
     uint32_t bits_size;
     uint32_t hash[CLEM_DISK_LIMIT_QTR_TRACKS];
+    struct ClemensWOZDisk woz_disk;
     int idle_frames;
     bool ejecting;
     uint32_t reads, writes;
@@ -349,25 +350,115 @@ static void decode_525(floppy_t *fd, struct ClemensNibbleDisk *nib, FILE *f)
     }
 }
 
+#define NIB_TRACK_BYTES 6656
+#define NIB_DISK_BYTES  (CLEM_DISK_LIMIT_525_DISK_TRACKS * NIB_TRACK_BYTES)
+
+static bool load_nib(floppy_t *fd, struct ClemensNibbleDisk *nib, FILE *f)
+{
+    if (fd->bits_size < NIB_DISK_BYTES) {
+        return false;
+    }
+    clem_nib_reset_tracks(nib, CLEM_DISK_LIMIT_525_DISK_TRACKS, fd->bits, fd->bits + fd->bits_size);
+    nib->bit_timing_ns = CLEM_DISK_5_25_BIT_TIMING_NS;
+    for (unsigned t = 0; t < CLEM_DISK_LIMIT_525_DISK_TRACKS; t++) {
+        uint32_t off = t * NIB_TRACK_BYTES;
+        if (fseek(f, fd->offset + off, SEEK_SET) != 0 ||
+            fread(nib->bits_data + off, 1, NIB_TRACK_BYTES, f) != NIB_TRACK_BYTES) {
+            return false;
+        }
+        nib->track_byte_offset[t] = off;
+        nib->track_byte_count[t] = NIB_TRACK_BYTES;
+        nib->track_bits_count[t] = NIB_TRACK_BYTES * 8;
+        nib->track_initialized[t] = 1;
+        if (t != 0) {
+            nib->meta_track_map[t * 4 - 1] = t;
+        }
+        nib->meta_track_map[t * 4] = t;
+        nib->meta_track_map[t * 4 + 1] = t;
+        fd->hash[t] = fnv(nib->bits_data + off, NIB_TRACK_BYTES);
+    }
+    fd->nib_img = true;
+    return true;
+}
+
+static void save_nib(floppy_t *fd, struct ClemensNibbleDisk *nib, FILE *f)
+{
+    for (unsigned t = 0; t < CLEM_DISK_LIMIT_525_DISK_TRACKS; t++) {
+        uint32_t off = nib->track_byte_offset[t];
+        uint32_t cnt = nib->track_byte_count[t];
+        if (cnt > NIB_TRACK_BYTES) {
+            cnt = NIB_TRACK_BYTES;
+        }
+        uint32_t h = fnv(nib->bits_data + off, cnt);
+        if (h == fd->hash[t]) {
+            continue;
+        }
+        if (fseek(f, fd->offset + t * NIB_TRACK_BYTES, SEEK_SET) == 0 &&
+            fwrite(nib->bits_data + off, 1, cnt, f) == cnt) {
+            fd->hash[t] = h;
+            fd->writes++;
+        }
+    }
+}
+
+static bool save_woz(floppy_t *fd, struct ClemensNibbleDisk *nib)
+{
+    size_t cap = fd->bits_size + 65536;
+    uint8_t *buf = gs_alloc((uint32_t)cap);
+    if (!buf) {
+        gs_log_f("disk: no memory to save %s", fd->path);
+        return false;
+    }
+    fd->woz_disk.nib = nib;
+    size_t out_size = cap;
+    bool ok = clem_woz_serialize(&fd->woz_disk, buf, &out_size) != NULL && out_size > 0;
+    if (ok) {
+        FILE *f = fopen(fd->path, "wb");
+        if (f) {
+            ok = fwrite(buf, 1, out_size, f) == out_size && fflush(f) == 0;
+            fsync(fileno(f));
+            fclose(f);
+            if (ok) {
+                fd->writes++;
+            }
+        } else {
+            ok = false;
+        }
+    }
+    gs_release(buf);
+    return ok;
+}
+
 static bool floppy_flush(floppy_t *fd)
 {
     struct ClemensDrive *drive = drive_of(fd);
-    if (!fd->loaded || fd->woz || fd->wp || !drive->disk.is_dirty) {
+    if (!fd->loaded || fd->wp || !drive->disk.is_dirty) {
         return true;
+    }
+    if (fd->woz) {
+        bool ok = save_woz(fd, &drive->disk);
+        if (ok) {
+            drive->disk.is_dirty = false;
+        }
+        return ok;
     }
     FILE *f = fopen(fd->path, "r+b");
     if (!f) {
         gs_log_f("disk: can't write %s", fd->path);
         return false;
     }
-    if (drive->disk.disk_type == CLEM_DISK_TYPE_3_5) {
+    if (fd->nib_img) {
+        save_nib(fd, &drive->disk, f);
+    } else if (drive->disk.disk_type == CLEM_DISK_TYPE_3_5) {
         tracks_35(fd, &drive->disk, decode_35, f);
     } else {
         decode_525(fd, &drive->disk, f);
     }
     fflush(f);
     fsync(fileno(f));
-    space_update(fd->drive_id, f, fd->offset, fd->bytes, fd->format);
+    if (!fd->nib_img) {
+        space_update(fd->drive_id, f, fd->offset, fd->bytes, fd->format);
+    }
     fclose(f);
     drive->disk.is_dirty = false;
     return true;
@@ -385,18 +476,19 @@ static bool load_woz(floppy_t *fd, struct ClemensNibbleDisk *nib, FILE *f, unsig
         return false;
     }
     bool ok = fread(buf, 1, n, f) == (size_t)n;
-    struct ClemensWOZDisk woz;
-    memset(&woz, 0, sizeof(woz));
-    woz.nib = nib;
+    memset(&fd->woz_disk, 0, sizeof(fd->woz_disk));
+    fd->woz_disk.nib = nib;
     int errc = 0;
     if (ok) {
         clem_nib_reset_tracks(nib, 0, fd->bits, fd->bits + fd->bits_size);
-        ok = clem_woz_unserialize(&woz, buf, n, CLEM_WOZ_SUPPORTED_VERSION, &errc) != NULL && errc == 0 &&
+        ok = clem_woz_unserialize(&fd->woz_disk, buf, n, CLEM_WOZ_SUPPORTED_VERSION, &errc) != NULL && errc == 0 &&
              nib->disk_type == disk_type;
     }
     gs_release(buf);
     fd->woz = true;
-    fd->wp = true;
+    if (ok && (fd->woz_disk.flags & CLEM_WOZ_IMAGE_WRITE_PROTECT)) {
+        fd->wp = true;
+    }
     return ok;
 }
 
@@ -425,6 +517,7 @@ static bool floppy_insert(floppy_t *fd, const char *path)
     strlcpy(fd->path, path, sizeof(fd->path));
     fd->wp = wp;
     fd->woz = false;
+    fd->nib_img = false;
     fd->offset = 0;
     fd->format = CLEM_DISK_FORMAT_PRODOS;
     long size = file_size(f);
@@ -439,6 +532,9 @@ static bool floppy_insert(floppy_t *fd, const char *path)
 
     if (has_ext(path, ".woz")) {
         ok = load_woz(fd, nib, f, disk_type);
+    } else if (has_ext(path, ".nib") && disk_type == CLEM_DISK_TYPE_5_25 && size == NIB_DISK_BYTES) {
+        fd->bytes = (uint32_t)size;
+        ok = load_nib(fd, nib, f);
     } else {
         uint32_t bytes = size;
         if (has_ext(path, ".2mg")) {
@@ -476,7 +572,7 @@ static bool floppy_insert(floppy_t *fd, const char *path)
             }
         }
     }
-    if (ok && !fd->woz) {
+    if (ok && !fd->woz && !fd->nib_img) {
         space_update(fd->drive_id, f, fd->offset, fd->bytes, fd->format);
     }
     fclose(f);
