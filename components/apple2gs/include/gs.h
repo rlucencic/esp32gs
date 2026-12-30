@@ -33,7 +33,8 @@ enum { GS_DRIVE_35, GS_DRIVE_525, GS_DRIVE_HD1, GS_DRIVE_HD2, GS_DRIVES };
 
 typedef struct {
     uint32_t ram_kb;            /* fast RAM: 1024 ... 8192 (banks $00 up) */
-    const uint8_t *rom;         /* 256 KB, ROM 3 (banks $FC-$FF) */
+    const uint8_t *rom;         /* 256 KB ROM 3 ($FC-$FF) or 128 KB ROM 1 ($FE-$FF) */
+    uint8_t rom_banks;          /* 0 or 4 = ROM 3 (256 KB), 2 = ROM 1 (128 KB) */
     const uint8_t *chargen;     /* 4 KB, the text characters (the IIe's enhanced video ROM) */
     uint8_t *ram;               /* ram_kb KB */
     uint8_t *mega2;             /* 128 KB: banks $E0, $E1 */

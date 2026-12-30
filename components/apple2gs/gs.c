@@ -1190,15 +1190,17 @@ bool gs_init(const gs_config_t *cfg)
         clem->mem.fpi_bank_map[b] = cfg->ram + b * CLEM_IIGS_BANK_SIZE;
         clem->mem.fpi_bank_used[b] = true;
     }
-    for (int b = 0xFC; b < 0x100; b++) {
-        clem->mem.fpi_bank_map[b] = (uint8_t *)cfg->rom + (b - 0xFC) * CLEM_IIGS_BANK_SIZE;
+    uint32_t rom_banks = cfg->rom_banks == 2 ? 2 : 4;
+    int rom_first = 0x100 - (int)rom_banks;
+    for (int b = rom_first; b < 0x100; b++) {
+        clem->mem.fpi_bank_map[b] = (uint8_t *)cfg->rom + (b - rom_first) * CLEM_IIGS_BANK_SIZE;
         clem->mem.fpi_bank_used[b] = true;
     }
     clem->mem.fpi_bank_map[CLEM_IIGS_EMPTY_RAM_BANK] = s_empty;
     clem->mem.mega2_bank_map[0] = cfg->mega2;
     clem->mem.mega2_bank_map[1] = cfg->mega2 + CLEM_IIGS_BANK_SIZE;
 
-    clem_mmio_init(mmio, &clem->dev_debug, clem->mem.bank_page_map, s_slot_rom, ram_banks, 4,
+    clem_mmio_init(mmio, &clem->dev_debug, clem->mem.bank_page_map, s_slot_rom, ram_banks, rom_banks,
                    clem->mem.mega2_bank_map[0], clem->mem.mega2_bank_map[1], &clem->tspec);
     clem_mmio_bind_machine(clem, mmio);
 
