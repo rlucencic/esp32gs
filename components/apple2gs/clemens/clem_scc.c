@@ -723,6 +723,27 @@ void clem_scc_reg_xmit_control_wr5(struct ClemensDeviceSCC *scc, struct ClemensT
     scc->channel[ch_idx].regs[CLEM_SCC_WR5_XMIT_CONTROL] = value;
 }
 
+static void (*s_scc_tx_cb)(unsigned ch_idx, uint8_t value);
+
+void clem_scc_set_tx_callback(void (*cb)(unsigned ch_idx, uint8_t value)) {
+    s_scc_tx_cb = cb;
+}
+
+void clem_scc_push_rx(struct ClemensDeviceSCC *scc, unsigned ch_idx, uint8_t value) {
+    if (ch_idx >= 2) {
+        return;
+    }
+    struct ClemensDeviceSCCChannel *channel = &scc->channel[ch_idx];
+    if (channel->rx_queue_pos < CLEM_SCC_RECV_QUEUE_SIZE) {
+        channel->recv_err_queue[channel->rx_queue_pos] = 0;
+        channel->recv_queue[channel->rx_queue_pos] = value;
+        ++channel->rx_queue_pos;
+    } else {
+        _clem_scc_channel_error(channel, CLEM_SCC_RR1_RECV_OVERRUN, true);
+    }
+    channel->rr0 |= CLEM_SCC_RR0_RECV_AVAIL;
+}
+
 void clem_scc_reg_xmit_byte(struct ClemensDeviceSCC *scc, unsigned ch_idx, uint8_t value) {
     //  this can always be written to, but it's emptied by clem_scc_sync_channel_uart()
     //  this byte is shifted into the tx_register when the tx_shift_ctr is 0
@@ -738,6 +759,9 @@ void clem_scc_reg_xmit_byte(struct ClemensDeviceSCC *scc, unsigned ch_idx, uint8
         // write buffer clear, so loading the register here means we're effectively
         // starting a new transmission.
         channel->rr1 &= ~CLEM_SCC_RR1_ALL_SENT;
+    }
+    if (s_scc_tx_cb) {
+        s_scc_tx_cb(ch_idx, value);
     }
     CLEM_SCC_LOG("SCC: WR8 %c tx %02X", ch_idx + 'A', value);
 }

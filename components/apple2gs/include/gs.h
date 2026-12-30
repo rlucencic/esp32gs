@@ -44,6 +44,8 @@ typedef struct {
     const uint8_t *bram;        /* the battery RAM to start with (NULL: the ROM's defaults) */
     void *(*alloc)(uint32_t bytes);     /* large buffers: PSRAM */
     void (*release)(void *p);
+    /* Optional Z8530 SCC serial TX callback: channel 0 = A (Printer/MIDI), 1 = B (Modem) */
+    void (*serial_tx)(int channel, uint8_t byte);
 } gs_config_t;
 
 /* The machine's own buffers (about 2.5 MB through alloc), first thing at
@@ -104,6 +106,9 @@ void gs_bram_get(uint8_t *bram);
 void gs_audio_enable(bool enable);
 int gs_audio_render(int16_t *dst, int frames);
 int gs_audio_pending(void);
+
+/* Feed a received byte into Z8530 SCC channel 0 (A: Printer/MIDI) or 1 (B: Modem) */
+void gs_serial_receive(int channel, uint8_t byte);
 
 /* Free memory as GS/OS's Memory Manager counts it (FreeMem), and its
  * largest free block; false if there's no Memory Manager list (yet)

@@ -172,6 +172,9 @@ void clem_scc_write_switch(struct ClemensDeviceSCC *scc, struct ClemensTimeSpec 
  */
 uint8_t clem_scc_read_switch(struct ClemensDeviceSCC *scc, uint8_t ioreg, uint8_t flags);
 
+void clem_scc_set_tx_callback(void (*cb)(unsigned ch_idx, uint8_t value));
+void clem_scc_push_rx(struct ClemensDeviceSCC *scc, unsigned ch_idx, uint8_t value);
+
 #ifdef __cplusplus
 }
 #endif

@@ -754,11 +754,50 @@ static void cpu_reset(void)
     w65816_reset(&gs.cpu);
 }
 
+#define SER_RX_SIZE     256
+static struct {
+    uint8_t buf[SER_RX_SIZE];
+    volatile uint32_t head, tail;
+} s_ser_rx[2];
+
+static void scc_tx_bridge(unsigned ch_idx, uint8_t value)
+{
+    if (gs.cfg.serial_tx && ch_idx < 2) {
+        gs.cfg.serial_tx((int)ch_idx, value);
+    }
+}
+
+void gs_serial_receive(int channel, uint8_t byte)
+{
+    if (channel < 0 || channel > 1) {
+        return;
+    }
+    uint32_t head = s_ser_rx[channel].head;
+    if (head - __atomic_load_n(&s_ser_rx[channel].tail, __ATOMIC_ACQUIRE) < SER_RX_SIZE) {
+        s_ser_rx[channel].buf[head & (SER_RX_SIZE - 1)] = byte;
+        __atomic_store_n(&s_ser_rx[channel].head, head + 1, __ATOMIC_RELEASE);
+    }
+}
+
+static void serial_drain(void)
+{
+    for (int ch = 0; ch < 2; ch++) {
+        uint32_t tail = s_ser_rx[ch].tail;
+        uint32_t head = __atomic_load_n(&s_ser_rx[ch].head, __ATOMIC_ACQUIRE);
+        while (tail != head && gs.mmio->dev_scc.channel[ch].rx_queue_pos < CLEM_SCC_RECV_QUEUE_SIZE) {
+            clem_scc_push_rx(&gs.mmio->dev_scc, (unsigned)ch, s_ser_rx[ch].buf[tail & (SER_RX_SIZE - 1)]);
+            tail++;
+        }
+        __atomic_store_n(&s_ser_rx[ch].tail, tail, __ATOMIC_RELEASE);
+    }
+}
+
 void gs_run_frame(void)
 {
     ClemensMachine *clem = gs.clem;
     uint32_t frame_t0 = PROF_NOW();
     input_apply();
+    serial_drain();
     for (int line = 0; line < GS_LINES; line++) {
         /* To the grid's next line (from time 0, as the 1 MHz cycles' grid):
          * a run ends past the line by the last instruction's cycles, and
@@ -1163,6 +1202,10 @@ bool gs_init(const gs_config_t *cfg)
         return false;
     }
     gs.cfg = *cfg;
+    clem_scc_set_tx_callback(cfg->serial_tx ? scc_tx_bridge : NULL);
+    for (int ch = 0; ch < 2; ch++) {
+        s_ser_rx[ch].head = s_ser_rx[ch].tail = 0;
+    }
     uint32_t ram_banks = cfg->ram_kb / 64;
     if (ram_banks > 0x80) {
         ram_banks = 0x80;
